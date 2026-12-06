@@ -20,6 +20,9 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
+EXPORTS = ROOT / '.exports'
+SOURCE_COLORS = ROOT / '.scripts' / 'Settings' / 'Colours_AVISO.sct'
+OUTPUT_FOLDER = EXPORTS / 'vSMR-geoJSON'
 GITHUB_URL = 'https://codeload.github.com/vaccfr/France-Ground-Layouts/zip/refs/heads/master'
 COORD = re.compile(r'([NSEW])(\d{2,3})[. :](\d{2})[. :](\d{2}(?:\.\d+)?)', re.IGNORECASE)
 DEFAULT_STYLES = {}
@@ -98,6 +101,8 @@ def parse_gng(file, data, allow_holes=False):
             continue
         if not text or text.startswith('//'):
             continue
+        if text.upper() in ('[FREETEXT]', '[REGIONS]', '[GEO]'):
+            continue
         if re.fullmatch(COLOR_TOKEN, text):
             flush()
             color = text
@@ -112,7 +117,7 @@ def parse_gng(file, data, allow_holes=False):
             lines[token].append(pts)
         elif len(matches) == 2:
             pts = pairs(matches)
-            label = text[matches[-1].end():].strip()
+            label = re.sub(r'^[:\s]+', '', text[matches[-1].end():]).strip()
             if label:
                 flush()
                 records.append(record(file, 'label', '', label, dict(type='Point', coordinates=pts[0])))
@@ -149,13 +154,13 @@ def source_archive(path):
         return zipfile.ZipFile(path)
     if not path.is_dir():
         raise ValueError('Source does not exist: ' + str(path))
-    candidates = [path] if all((path / n).exists() for n in ('GNG', 'Colours.sct')) else [p.parent for p in path.rglob('Colours.sct') if (p.parent / 'GNG').is_dir()]
+    candidates = [path] if all((path / n).exists() for n in ('AeroNav-GNG', 'Colours_AVISO.sct')) else [p.parent for p in path.rglob('Colours_AVISO.sct') if (p.parent / 'AeroNav-GNG').is_dir()]
     if len(candidates) != 1:
-        raise ValueError('Expected one folder containing GNG/ and Colours.sct')
+        raise ValueError('Expected one folder containing AeroNav-GNG/ and Colours_AVISO.sct')
     folder = candidates[0]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as archive:
-        for name in ('GNG', 'Colours.sct'):
+        for name in ('AeroNav-GNG', 'Colours_AVISO.sct'):
             item = folder / name
             paths = sorted(item.rglob('*')) if item.is_dir() else [item]
             for file in paths:
@@ -179,8 +184,8 @@ def read_colors(data):
 
 def palette_colors(native=None):
     """Apply editable vSMR palettes without changing the pack's color definitions."""
-    colors = read_colors((ROOT / 'Colours.sct').read_bytes()) if native is None else dict(native)
-    colors.update(read_colors((ROOT / 'Settings' / 'Colours.sct').read_bytes()))
+    colors = read_colors(SOURCE_COLORS.read_bytes()) if native is None else dict(native)
+    colors.update(read_colors((ROOT / '.scripts' / 'Settings' / 'Colours_vSMR.sct').read_bytes()))
     return colors
 
 
@@ -191,14 +196,14 @@ def load_source(path):
         entries = [(i, i.filename.replace('\\', '/')) for i in archive.infolist() if not i.is_dir()]
         names = {name for _, name in entries}
         roots = {m.group(1) for _, name in entries
-                 if (m := re.fullmatch(r'((?:.*/)?)GNG/.*\.txt', name, re.IGNORECASE))
-                 and m.group(1) + 'Colours.sct' in names}
+                 if (m := re.fullmatch(r'((?:.*/)?)AeroNav-GNG/.*\.(?:sct|ese)', name, re.IGNORECASE))
+                 and m.group(1) + 'Colours_AVISO.sct' in names}
         if len(roots) != 1:
-            raise ValueError('Expected one source folder containing GNG/ and Colours.sct')
+            raise ValueError('Expected one source folder containing AeroNav-GNG/ and Colours_AVISO.sct')
         prefix = roots.pop()
         members = [(i, name[len(prefix):]) for i, name in entries
-                   if name == prefix + 'Colours.sct'
-                   or (name.startswith(prefix + 'GNG/') and name.lower().endswith('.txt'))]
+                   if name == prefix + 'Colours_AVISO.sct'
+                   or (name.startswith(prefix + 'AeroNav-GNG/') and name.lower().endswith(('.sct', '.ese')))]
         if sum(i.file_size for i, _ in members) > 512 * 1024 * 1024:
             raise ValueError('Source ZIP is larger than 512 MB uncompressed')
         for member, file in members:
@@ -206,16 +211,16 @@ def load_source(path):
             if file in inventory:
                 raise ValueError('Duplicate source path: ' + file)
             inventory.add(file)
-            if file.startswith('GNG/') and file.lower().endswith('.txt'):
+            if file.startswith('AeroNav-GNG/') and file.lower().endswith(('.sct', '.ese')):
                 code = Path(file).parent.name.upper()
                 if not re.fullmatch('[A-Z]{4}', code):
                     raise ValueError('Invalid airport directory: ' + file)
                 gng[file] = (code, parse_gng(file, data))
-            elif file == 'Colours.sct':
+            elif file == 'Colours_AVISO.sct':
                 extras['colors'] = read_colors(data)
         airports = assemble_sources(gng)
     if not gng or not extras.get('colors'):
-        raise ValueError('Expected GNG/ and a valid Colours.sct')
+        raise ValueError('Expected AeroNav-GNG/ and a valid Colours_AVISO.sct')
     extras['colors'] = palette_colors(extras['colors'])
     return dict(airports=dict(airports), **extras)
 
@@ -253,7 +258,7 @@ def coordinates(geometry):
 def load_settings(colors=None):
     if colors is None:
         colors = palette_colors()
-    folder = ROOT / 'Settings'
+    folder = ROOT / '.scripts' / 'Settings'
     common = json.loads((folder / 'common.json').read_text(encoding='utf-8-sig'))
     def merge(base, changes):
         for key, value in changes.items():
@@ -513,13 +518,13 @@ def require_native_ids(source):
 
 def local_source():
     candidates = []
-    if all((ROOT / name).exists() for name in ('GNG', 'Colours.sct')):
-        candidates.append(ROOT)
+    if all((EXPORTS / name).exists() for name in ('AeroNav-GNG', 'Colours_AVISO.sct')):
+        candidates.append(EXPORTS)
     folder = ROOT / 'Input'
     if folder.is_dir():
-        if all((folder / name).exists() for name in ('GNG', 'Colours.sct')):
+        if all((folder / name).exists() for name in ('AeroNav-GNG', 'Colours_AVISO.sct')):
             candidates.append(folder)
-        candidates.extend(sorted(p for p in folder.iterdir() if p.is_dir() and all((p / name).exists() for name in ('GNG', 'Colours.sct'))))
+        candidates.extend(sorted(p for p in folder.iterdir() if p.is_dir() and all((p / name).exists() for name in ('AeroNav-GNG', 'Colours_AVISO.sct'))))
         candidates.extend(sorted(folder.glob('*.zip'), key=lambda p: p.stat().st_mtime, reverse=True))
     errors = []
     for candidate in candidates:
@@ -530,7 +535,7 @@ def local_source():
             return source
         except Exception as error:
             errors.append(str(candidate) + ': ' + str(error))
-    raise ValueError('No usable local source. Put GNG/ and Colours.sct beside Script/, or put them, an extracted repository folder, or its ZIP in Input/. ' + '; '.join(errors))
+    raise ValueError('No usable local source. Put AeroNav-GNG/ and Colours_AVISO.sct beside Script/, or put them, an extracted repository folder, or its ZIP in Input/. ' + '; '.join(errors))
 
 
 def choose_source(mode='local'):
@@ -544,12 +549,12 @@ def choose_source(mode='local'):
 
 def run(source_path=None, output=None, source_mode='local'):
     start = time.perf_counter()
-    output = Path(output) if output is not None else ROOT / 'GeoJSON'
+    output = Path(output) if output is not None else OUTPUT_FOLDER
     source_roots = [ROOT]
     if isinstance(source_path, (str, Path)) and Path(source_path).is_dir():
         source_roots.append(Path(source_path))
     for source_root in source_roots:
-        for name in ('GNG', 'KMZ', 'Settings', 'Colours.sct'):
+        for name in ('GNG', 'KMZ', 'Settings', 'Colours_AVISO.sct'):
             protected = (source_root / name).resolve()
             destination = output.resolve()
             if destination == protected or protected in destination.parents or destination in protected.parents:

@@ -1,0 +1,26 @@
+{
+  "type": "FeatureCollection",
+  "name": "LFJE AVISO",
+  "metadata": {
+    "schema": "vSMR AVISO",
+    "schema_version": 2,
+    "airport": "LFJE",
+    "coordinate_reference_system": "WGS84",
+    "coordinate_order": "longitude, latitude",
+    "default_color_palette": "light",
+    "color_palettes": [
+      "dark",
+      "light"
+    ],
+    "background_colors": {
+      "dark": "BACKGROUND_COLOR",
+      "light": "BACKGROUND_COLOR"
+    },
+    "geometry_mode": "shared"
+  },
+  "styles": {
+    "label.text.label.labels": {
+      "$ref": "style.label.text.label.labels"
+    }
+  }
+}
