@@ -149,13 +149,15 @@ def source_archive(path):
         return zipfile.ZipFile(path)
     if not path.is_dir():
         raise ValueError('Source does not exist: ' + str(path))
-    candidates = [path] if all((path / n).exists() for n in ('GNG', 'Colours.sct')) else [p.parent for p in path.rglob('Colours.sct') if (p.parent / 'GNG').is_dir()]
+    exports_root = path / '.exports'
+    candidates = ([path] if ((exports_root / 'AeroNav-GNG-4files').is_dir() and (exports_root / 'Colours_AVISO.sct').is_file())
+        else [ p.parent.parent for p in path.rglob('Colours_AVISO.sct') if (p.parent / 'AeroNav-GNG-4files').is_dir()])
     if len(candidates) != 1:
-        raise ValueError('Expected one folder containing GNG/ and Colours.sct')
+        raise ValueError('Expected one folder containing AeroNav-GNG-4files/ and Colours_AVISO.sct')
     folder = candidates[0]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as archive:
-        for name in ('GNG', 'Colours.sct'):
+        for name in ('.exports/AeroNav-GNG-4files', '.exports/Colours_AVISO.sct'):
             item = folder / name
             paths = sorted(item.rglob('*')) if item.is_dir() else [item]
             for file in paths:
@@ -179,8 +181,8 @@ def read_colors(data):
 
 def palette_colors(native=None):
     """Apply editable vSMR palettes without changing the pack's color definitions."""
-    colors = read_colors((ROOT / 'Colours.sct').read_bytes()) if native is None else dict(native)
-    colors.update(read_colors((ROOT / 'Settings' / 'Colours.sct').read_bytes()))
+    colors = read_colors((ROOT / '.exports' / 'Colours_AVISO.sct').read_bytes()) if native is None else dict(native)
+    colors.update(read_colors((ROOT / '.scripts' / 'Settings' / 'Colours_vSMR.sct').read_bytes()))
     return colors
 
 
@@ -191,14 +193,14 @@ def load_source(path):
         entries = [(i, i.filename.replace('\\', '/')) for i in archive.infolist() if not i.is_dir()]
         names = {name for _, name in entries}
         roots = {m.group(1) for _, name in entries
-                 if (m := re.fullmatch(r'((?:.*/)?)GNG/.*\.txt', name, re.IGNORECASE))
-                 and m.group(1) + 'Colours.sct' in names}
+                 if (m := re.fullmatch(r'((?:.*/)?)\.exports/AeroNav-GNG-4files/[A-Z]{4}/[A-Z]{4}/.*\.txt', name, re.IGNORECASE))
+                 and m.group(1) + '.exports/Colours_AVISO.sct' in names}
         if len(roots) != 1:
-            raise ValueError('Expected one source folder containing GNG/ and Colours.sct')
+            raise ValueError('Expected one source folder containing AeroNav-GNG-4files/ and Colours_AVISO.sct')
         prefix = roots.pop()
         members = [(i, name[len(prefix):]) for i, name in entries
-                   if name == prefix + 'Colours.sct'
-                   or (name.startswith(prefix + 'GNG/') and name.lower().endswith('.txt'))]
+                   if name == prefix + '.exports/Colours_AVISO.sct'
+                   or (name.startswith(prefix + '.exports/AeroNav-GNG-4files/') and name.lower().endswith('.txt'))]
         if sum(i.file_size for i, _ in members) > 512 * 1024 * 1024:
             raise ValueError('Source ZIP is larger than 512 MB uncompressed')
         for member, file in members:
@@ -206,16 +208,16 @@ def load_source(path):
             if file in inventory:
                 raise ValueError('Duplicate source path: ' + file)
             inventory.add(file)
-            if file.startswith('GNG/') and file.lower().endswith('.txt'):
+            if file.startswith('.exports/AeroNav-GNG-4files/') and file.lower().endswith('.txt'):
                 code = Path(file).parent.name.upper()
                 if not re.fullmatch('[A-Z]{4}', code):
                     raise ValueError('Invalid airport directory: ' + file)
                 gng[file] = (code, parse_gng(file, data))
-            elif file == 'Colours.sct':
+            elif file == '.exports/Colours_AVISO.sct':
                 extras['colors'] = read_colors(data)
         airports = assemble_sources(gng)
     if not gng or not extras.get('colors'):
-        raise ValueError('Expected GNG/ and a valid Colours.sct')
+        raise ValueError('Expected AeroNav-GNG-4files/ and a valid Colours_AVISO.sct')
     extras['colors'] = palette_colors(extras['colors'])
     return dict(airports=dict(airports), **extras)
 
@@ -253,7 +255,7 @@ def coordinates(geometry):
 def load_settings(colors=None):
     if colors is None:
         colors = palette_colors()
-    folder = ROOT / 'Settings'
+    folder = ROOT / '.scripts' / 'Settings'
     common = json.loads((folder / 'common.json').read_text(encoding='utf-8-sig'))
     def merge(base, changes):
         for key, value in changes.items():
@@ -392,7 +394,7 @@ def convert_airport(code, recipe, records, colors):
     excluded = set(doc['metadata'].pop('exclude_features', []))
     order = {name: index for index, name in enumerate(recipe.get('source_order', []))}
     if order:
-        # Stable ordering preserves native polygon order within each GNG file.
+        # Stable ordering preserves native polygon order within each source file.
         records = sorted(records, key=lambda item: order.get(Path(item['file']).stem, len(order)))
     for item in records:
         feature_id = item['source_id']
@@ -451,7 +453,7 @@ def with_gng_overlays(code, recipe, native_records):
         filename = overlay.get('file')
         if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith('.txt'):
             raise ValueError(code + ': invalid GNG overlay filename')
-        location = ROOT / 'Settings' / 'GNG' / code / filename
+        location = ROOT / '.scripts' / 'Settings' / 'GNG' / code / filename
         style_id = overlay.get('style')
         groups = overlay.get('groups', [])
         palettes = overlay.get('palettes')
@@ -513,13 +515,13 @@ def require_native_ids(source):
 
 def local_source():
     candidates = []
-    if all((ROOT / name).exists() for name in ('GNG', 'Colours.sct')):
+    if ((ROOT / '.exports' / 'AeroNav-GNG-4files').is_dir() and (ROOT / '.exports' / 'Colours_AVISO.sct').is_file()):
         candidates.append(ROOT)
     folder = ROOT / 'Input'
     if folder.is_dir():
-        if all((folder / name).exists() for name in ('GNG', 'Colours.sct')):
+        if ((folder / '.exports' / 'AeroNav-GNG-4files').is_dir() and (folder / '.exports' / 'Colours_AVISO.sct').is_file()):
             candidates.append(folder)
-        candidates.extend(sorted(p for p in folder.iterdir() if p.is_dir() and all((p / name).exists() for name in ('GNG', 'Colours.sct'))))
+        candidates.extend(sorted(p for p in folder.iterdir() if (p.is_dir() and (p / '.exports' / 'AeroNav-GNG-4files').is_dir() and (p / '.exports' / 'Colours_AVISO.sct').is_file())))
         candidates.extend(sorted(folder.glob('*.zip'), key=lambda p: p.stat().st_mtime, reverse=True))
     errors = []
     for candidate in candidates:
@@ -530,7 +532,7 @@ def local_source():
             return source
         except Exception as error:
             errors.append(str(candidate) + ': ' + str(error))
-    raise ValueError('No usable local source. Put GNG/ and Colours.sct beside Script/, or put them, an extracted repository folder, or its ZIP in Input/. ' + '; '.join(errors))
+    raise ValueError('No usable local source. Put .exports/AeroNav-GNG-4files and .exports/Colours_AVISO.sct beside Script/, or put them, an extracted repository folder, or its ZIP in Input/. ' + '; '.join(errors))
 
 
 def choose_source(mode='local'):
@@ -544,12 +546,12 @@ def choose_source(mode='local'):
 
 def run(source_path=None, output=None, source_mode='local'):
     start = time.perf_counter()
-    output = Path(output) if output is not None else ROOT / 'GeoJSON'
+    output = Path(output) if output is not None else ROOT / '.exports' / 'vSMR-geoJSON'
     source_roots = [ROOT]
     if isinstance(source_path, (str, Path)) and Path(source_path).is_dir():
         source_roots.append(Path(source_path))
     for source_root in source_roots:
-        for name in ('GNG', 'KMZ', 'Settings', 'Colours.sct'):
+        for name in ('.exports/AeroNav-GNG-4files', '.exports/KMZ', '.exports/Settings', '.exports/Colours_AVISO.sct'):
             protected = (source_root / name).resolve()
             destination = output.resolve()
             if destination == protected or protected in destination.parents or destination in protected.parents:
@@ -580,7 +582,7 @@ def run(source_path=None, output=None, source_mode='local'):
         records = with_gng_overlays(code, recipe, source['airports'][code])
         doc = convert_airport(code, recipe, records, source['colors'])
         update_counts(doc)
-        doc['metadata'].update(geometry_source='vaccfr/France-Ground-Layouts' if source_mode == 'github' else 'local GNG', geometry_source_url='https://github.com/vaccfr/France-Ground-Layouts' if source_mode == 'github' else '', geometry_license='GPL-3.0')
+        doc['metadata'].update(geometry_source='vaccfr/France-Ground-Layouts' if source_mode == 'github' else 'local AeroNav-GNG', geometry_source_url='https://github.com/vaccfr/France-Ground-Layouts' if source_mode == 'github' else '', geometry_license='GPL-3.0')
         validate(code, doc)
         products[code + '.geojson'] = serialize_document(doc)
         if n % 50 == 0 or n == len(all_codes):
