@@ -6,8 +6,6 @@ import argparse
 import copy
 import ctypes
 import hashlib
-from decimal import Decimal
-import io
 import json
 import math
 import os
@@ -16,8 +14,6 @@ import re
 import sys
 import time
 import traceback
-import urllib.request
-import zipfile
 from dataclasses import dataclass
 
 
@@ -28,7 +24,6 @@ SOURCE_RE = re.compile(
     r"^(?P<fir>[A-Z]{4})_(?P<icao>[A-Z]{4})_"
     r"(?P<kind>REGIONS|GEO|FREETEXT)\.geojson$"
 )
-GITHUB_URL = 'https://codeload.github.com/vaccfr/France-Ground-Layouts/zip/refs/heads/master'
 COORD = re.compile(r'([NSEW])(\d{2,3})[. :](\d{2})[. :](\d{2}(?:\.\d+)?)', re.IGNORECASE)
 DEFAULT_STYLES = {}
 COLOR_TOKEN = r'(?:(?:COLOR_|DARK_|LIGHT_|REAL_)[A-Za-z0-9_-]+|BACKGROUND_COLOR|TEXT_COLOR|TEXT_HALO_COLOR)'
@@ -152,29 +147,6 @@ def decode(data):
         return data.decode('cp1252')
 
 
-def dms(match):
-    h, deg, minute, sec = match.groups()
-    h = h.upper()
-    fraction_digits = len(sec.partition('.')[2])
-    deg, minute, sec = int(deg), int(minute), Decimal(sec)
-    # The supplied sector data sometimes uses 60 seconds after rounding.
-    if minute > 59 or sec > 60 or deg > (90 if h in 'NS' else 180):
-        raise ValueError('Invalid coordinate: ' + match.group())
-    value = float((Decimal(deg) + Decimal(minute) / 60 + sec / 3600) * (-1 if h in 'SW' else 1))
-    return round(value, 9) if fraction_digits <= 3 else value
-
-
-def pairs(matches):
-    if len(matches) % 2:
-        raise ValueError('Unpaired latitude/longitude')
-    result = []
-    for lat, lon in zip(matches[::2], matches[1::2]):
-        if lat[1].upper() not in 'NS' or lon[1].upper() not in 'EW':
-            raise ValueError('Expected latitude followed by longitude')
-        result.append([dms(lon), dms(lat)])
-    return result
-
-
 def record(file, kind, color, name, geometry):
     return dict(file=file, kind=kind, color=color, name=name, geometry=geometry)
 
@@ -256,32 +228,6 @@ def parse_gng(file, data, allow_holes=False):
     return records
 
 
-def source_archive(path):
-    if hasattr(path, 'read'):
-        return zipfile.ZipFile(path)
-    path = Path(path)
-    if path.is_file():
-        return zipfile.ZipFile(path)
-    if not path.is_dir():
-        raise ValueError('Source does not exist: ' + str(path))
-    exports_root = path / '.exports'
-    candidates = ([path] if ((exports_root / 'AeroNav-GNG-4files').is_dir() and (exports_root / 'Colours_AVISO.sct').is_file())
-        else [ p.parent.parent for p in path.rglob('Colours_AVISO.sct') if (p.parent / 'AeroNav-GNG-4files').is_dir()])
-    if len(candidates) != 1:
-        raise ValueError('Expected one folder containing AeroNav-GNG-4files/ and Colours_AVISO.sct')
-    folder = candidates[0]
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w') as archive:
-        for name in ('.exports/AeroNav-GNG-4files', '.exports/Colours_AVISO.sct'):
-            item = folder / name
-            paths = sorted(item.rglob('*')) if item.is_dir() else [item]
-            for file in paths:
-                if file.is_file() and not file.is_symlink():
-                    archive.writestr(file.relative_to(folder).as_posix(), file.read_bytes())
-    buffer.seek(0)
-    return zipfile.ZipFile(buffer)
-
-
 def read_colors(data):
     colors = {}
     for name, number in re.findall(r'#define\s+([\w-]+)\s+(\d+)', decode(data)):
@@ -299,62 +245,6 @@ def palette_colors(native=None):
     colors = read_colors((ROOT / '.exports' / 'Colours_AVISO.sct').read_bytes()) if native is None else dict(native)
     colors.update(read_colors((ROOT / '.scripts' / 'Settings' / 'Colours_vSMR.sct').read_bytes()))
     return colors
-
-
-def load_source(path):
-    airports = collections.defaultdict(list)
-    inventory, gng, extras = set(), {}, {}
-    with source_archive(path) as archive:
-        entries = [(i, i.filename.replace('\\', '/')) for i in archive.infolist() if not i.is_dir()]
-        names = {name for _, name in entries}
-        roots = {m.group(1) for _, name in entries
-                 if (m := re.fullmatch(r'((?:.*/)?)\.exports/AeroNav-GNG-4files/[A-Z]{4}/[A-Z]{4}/.*\.txt', name, re.IGNORECASE))
-                 and m.group(1) + '.exports/Colours_AVISO.sct' in names}
-        if len(roots) != 1:
-            raise ValueError('Expected one source folder containing AeroNav-GNG-4files/ and Colours_AVISO.sct')
-        prefix = roots.pop()
-        members = [(i, name[len(prefix):]) for i, name in entries
-                   if name == prefix + '.exports/Colours_AVISO.sct'
-                   or (name.startswith(prefix + '.exports/AeroNav-GNG-4files/') and name.lower().endswith('.txt'))]
-        if sum(i.file_size for i, _ in members) > 512 * 1024 * 1024:
-            raise ValueError('Source ZIP is larger than 512 MB uncompressed')
-        for member, file in members:
-            data = archive.read(member)
-            if file in inventory:
-                raise ValueError('Duplicate source path: ' + file)
-            inventory.add(file)
-            if file.startswith('.exports/AeroNav-GNG-4files/') and file.lower().endswith('.txt'):
-                code = Path(file).parent.name.upper()
-                if not re.fullmatch('[A-Z]{4}', code):
-                    raise ValueError('Invalid airport directory: ' + file)
-                gng[file] = (code, parse_gng(file, data))
-            elif file == '.exports/Colours_AVISO.sct':
-                extras['colors'] = read_colors(data)
-        airports = assemble_sources(gng)
-    if not gng or not extras.get('colors'):
-        raise ValueError('Expected AeroNav-GNG-4files/ and a valid Colours_AVISO.sct')
-    extras['colors'] = palette_colors(extras['colors'])
-    return dict(airports=dict(airports), **extras)
-
-
-def assemble_sources(gng):
-    """Build all geometry and text exclusively from GNG records."""
-    airports = collections.defaultdict(list)
-    for _, (code, records) in sorted(gng.items()):
-        airports[code].extend(copy.deepcopy(records))
-    for code, records in airports.items():
-        seen = set()
-        for item in records:
-            identifier = item.get('source_id')
-            if not identifier or identifier in seen:
-                base = code + '-' + hashlib.sha256(packed(item)).hexdigest()[:20]
-                identifier, suffix = base, 1
-                while identifier in seen:
-                    suffix += 1
-                    identifier = base + '-' + str(suffix)
-            item['source_id'] = identifier
-            seen.add(identifier)
-    return {code: records for code, records in airports.items() if records}
 
 
 def coordinates(geometry):
@@ -610,53 +500,11 @@ def say(text='', color='36'):
     print(f'\033[{color}m{text}\033[0m' if COLOR else text, flush=True)
 
 
-def github_source():
-    request = urllib.request.Request(GITHUB_URL, headers={'User-Agent': 'vSMR-AVISO-Converter/2'})
-    with urllib.request.urlopen(request, timeout=10) as response:
-        data = response.read(64 * 1024 * 1024 + 1)
-    if len(data) > 64 * 1024 * 1024:
-        raise ValueError('GitHub ZIP exceeds 64 MB')
-    source = load_source(io.BytesIO(data))
-    require_native_ids(source)
-    return source
-
-
 def require_native_ids(source):
     for code, records in source['airports'].items():
         ids = [r.get('source_id') for r in records]
         if any(not i for i in ids) or len(ids) != len(set(ids)):
             raise ValueError(code + ': source feature identifiers are missing or duplicated')
-
-
-def local_source():
-    candidates = []
-    if ((ROOT / '.exports' / 'AeroNav-GNG-4files').is_dir() and (ROOT / '.exports' / 'Colours_AVISO.sct').is_file()):
-        candidates.append(ROOT)
-    folder = ROOT / 'Input'
-    if folder.is_dir():
-        if ((folder / '.exports' / 'AeroNav-GNG-4files').is_dir() and (folder / '.exports' / 'Colours_AVISO.sct').is_file()):
-            candidates.append(folder)
-        candidates.extend(sorted(p for p in folder.iterdir() if (p.is_dir() and (p / '.exports' / 'AeroNav-GNG-4files').is_dir() and (p / '.exports' / 'Colours_AVISO.sct').is_file())))
-        candidates.extend(sorted(folder.glob('*.zip'), key=lambda p: p.stat().st_mtime, reverse=True))
-    errors = []
-    for candidate in candidates:
-        try:
-            source = load_source(candidate)
-            require_native_ids(source)
-            say('        Local source: ' + str(candidate), '90')
-            return source
-        except Exception as error:
-            errors.append(str(candidate) + ': ' + str(error))
-    raise ValueError('No usable local source. Put .exports/AeroNav-GNG-4files and .exports/Colours_AVISO.sct beside Script/, or put them, an extracted repository folder, or its ZIP in Input/. ' + '; '.join(errors))
-
-
-def choose_source(mode='local'):
-    if mode == 'github':
-        say('        Using official GitHub master', '92')
-        return github_source()
-    if mode != 'local':
-        raise ValueError('Unknown source mode: ' + mode)
-    return local_source()
 
 
 def run(source_path=None, output=None, source_mode='local'):
@@ -745,13 +593,6 @@ def assign_source_ids(code, records):
 
     return records
 
-def geojson_to_records(
-    airport,
-    regions,
-    geo,
-    freetext,
-):
-    return []
 
 def build_region_records(
     airport,
