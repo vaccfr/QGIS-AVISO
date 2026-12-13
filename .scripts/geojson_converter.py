@@ -58,6 +58,19 @@ GEO_COLORS = {
     "runway_border": "COLOR_RunwayBorder",
 }
 
+LABEL_CATEGORIES = {
+    "taxiway": "Taxiways",
+    "gate": "Gates",
+    "gate_secondary": "Secondary Gates",
+    "ihp": "Intermediate Holding Points",
+    "cati": "CAT I Holding Points",
+    "catiii": "CAT III Holding Points",
+    "apron": "Aprons",
+    "terminal": "Terminals",
+    "tora": "TORA",
+    "misc": "Miscellaneous",
+}
+
 
 @dataclass(frozen=True, order=True)
 class Airport:
@@ -191,8 +204,8 @@ def decode(data):
         return data.decode('cp1252')
 
 
-def record(file, kind, color, name, geometry):
-    return dict(file=file, kind=kind, color=color, name=name, geometry=geometry)
+def record(type, kind, color, name, geometry):
+    return dict(type=type, kind=kind, color=color, name=name, geometry=geometry)
 
 
 def parse_gng(file, data, allow_holes=False):
@@ -365,27 +378,22 @@ def serialize_document(doc):
     return packed(doc) + b'\n'
 
 
-def label_category(file):
-    value = Path(file).stem[5:]
-    return 'TORA' if 'TORA' in value.upper() else value or 'Labels'
-
-
 def infer_style(item, doc, colors):
     kind = item['kind']
-    if kind == 'line' and Path(item['file']).stem.endswith(('East Arrows', 'West Arrows')):
+    if kind == 'line' and item['type'].endswith(('East Arrows', 'West Arrows')):
         suffix = {'COLOR_Centerlines': 'centerline', 'COLOR_TaxiwayGreen': 'green', 'COLOR_TaxiwayBrown': 'brown'}.get(item['color'])
         arrow_style = 'line.ground_layout_arrows.' + (suffix or '')
         if arrow_style in doc['styles']:
             return arrow_style
     token = re.sub(r'^(?:COLOR_|LIGHT_|DARK_|REAL_[A-Z]{4}_)', '', item['color']).lower()
-    prefix = ('label.' + re.sub('[^a-z0-9]+', '-', label_category(item['file']).lower()).strip('-')) if kind == 'label' else kind + '.' + token + '.'
+    prefix = ('label.' + re.sub('[^a-z0-9]+', '-', item["type"].lower()).strip('-')) if kind == 'label' else kind + '.' + token + '.'
     candidates = list(doc['styles']) + [k for k in DEFAULT_STYLES if k not in doc['styles']]
     matches = []
     def normalized(value):
         value = re.sub(r'(?:[._-])[a-fA-F0-9]{6}(?=$|[._-])', '', value)
         return re.sub(r'[^a-z0-9]', '', value.lower())
     if kind == 'label':
-        category = normalized(Path(item['file']).stem[5:])
+        category = normalized(item["type"])
         if not category and 'airport.reference' in doc['styles']:
             matches = ['airport.reference']
         else:
@@ -413,7 +421,7 @@ def infer_style(item, doc, colors):
         return key
     style_id = prefix.rstrip('.')
     color = colors['TEXT_COLOR'] if kind == 'label' else colors.get(item['color'], colors['TEXT_COLOR'])
-    category = label_category(item['file']) if kind == 'label' else token
+    category = item["type"] if kind == 'label' else token
     layer = {'label': 'Labels', 'line': 'Guidance lines', 'polygon': 'Airfield surfaces'}[kind]
     paint = {'text-color': color, 'text-font': 'Arial', 'text-size': 12, 'text-halo-color': colors['TEXT_HALO_COLOR'], 'text-halo-width': 1, 'text-anchor': 'center', 'zoomLevel': 9 if 'gate' in category.lower() else 7} if kind == 'label' else {'stroke': color, 'stroke-width': 1, 'stroke-opacity': 1} if kind == 'line' else {'fill': color, 'fill-opacity': 1}
     doc['styles'][style_id] = dict(name=category, layer=layer, object_type={'label': 'Label', 'line': 'Line', 'polygon': 'Area'}[kind], paint=paint)
@@ -444,18 +452,18 @@ def convert_airport(code, recipe, records, colors):
     order = {name: index for index, name in enumerate(recipe.get('source_order', []))}
     if order:
         # Stable ordering preserves native polygon order within each source file.
-        records = sorted(records, key=lambda item: order.get(Path(item['file']).stem, len(order)))
+        records = sorted(records, key=lambda item: order.get(item['type'], len(order)))
     for item in records:
         feature_id = item['source_id']
         if feature_id in excluded:
             continue
         options = {}
-        options.update(copy.deepcopy(overrides.get('file:' + Path(item['file']).stem, {})))
+        options.update(copy.deepcopy(overrides.get('file:' + item['type'], {})))
         options.update(copy.deepcopy(overrides.get(feature_id, {})))
         style_id = item.get('overlay_style_id') or infer_style(item, doc, colors)
         style = doc['styles'][style_id]
         props = dict(airport=code, name=item['name'], layer=style['layer'], category=style['name'], object_type=style['object_type'],
-                     style_id=style_id, source_group=Path(item['file']).stem if item['kind']=='label' else item['name'],
+                     style_id=style_id, source_group=item['type'] if item['kind']=='label' else item['name'],
                      vsmr_group_ids=[], geometry_role={'polygon':'filled_region','line':'linework','label':'text_label'}[item['kind']])
         if item['kind'] == 'label':
             props['text-field'] = item['name']
@@ -718,7 +726,7 @@ def build_region_records(
 
             records.append(
                 record(
-                    file=f"{airport.icao} AVISO.txt",
+                    type="AVISO",
                     kind="polygon",
                     color=color,
                     name=f"{airport.icao} AVISO",
@@ -734,7 +742,7 @@ def build_region_records(
 
                 records.append(
                     record(
-                        file=f"{airport.icao} AVISO.txt",
+                        type="AVISO",
                         kind="polygon",
                         color=color,
                         name=f"{airport.icao} AVISO",
@@ -773,7 +781,7 @@ def build_geo_records(
 
         records.append(
             record(
-                file=f"{airport.icao} Groundlayout AVISO.txt",
+                type="Groundlayout",
                 kind="line",
                 color=color,
                 name=f"{airport.icao} Groundlayout AVISO",
@@ -799,31 +807,19 @@ def build_label_records(
             .lower()
         )
 
-        if feature_type in (
-            "taxiway",
-            "ihp",
-            "cati",
-        ):
-            source_file = (
-                f"{airport.icao} Taxiways.txt"
+        mapped_type = LABEL_CATEGORIES.get(feature_type)
+
+        if mapped_type is None:
+            print(
+                f"WARNING: Unknown FREETEXT type "
+                f"{feature_type!r}"
             )
 
-        elif feature_type in (
-            "gate",
-            "misc",
-        ):
-            source_file = (
-                f"{airport.icao} Gates.txt"
-            )
-
-        else:
-            source_file = (
-                f"{airport.icao} Others.txt"
-            )
-
+            mapped_type = feature_type
+            
         records.append(
             record(
-                file=source_file,
+                type=mapped_type,
                 kind="label",
                 color="",
                 name=props["freetext"],
