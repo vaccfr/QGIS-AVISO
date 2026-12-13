@@ -79,6 +79,7 @@ GEO_COLORS = {
     "direction_yellow": "COLOR_Taxiway",
     "gate_centerline": "COLOR_Taxiway",
     "gate_unused": "COLOR_ParkPosUnused",
+    "runway_border": "COLOR_RunwayBorder",
 }
 
 
@@ -398,7 +399,8 @@ def write_regions_file(
         "\n".join(lines) + "\n",
         encoding="utf-8",
     )
-    return polygon_count, vertex_count
+    regions_file = airport.aviso_regions_file if lines else None
+    return polygon_count, vertex_count, regions_file
 
 
 def write_geo_file(
@@ -443,7 +445,8 @@ def write_geo_file(
         "\n".join(lines) + "\n",
         encoding="utf-8",
     )
-    return geo_segment_count
+    geo_file = airport.aviso_groundlayout_file if lines else None
+    return geo_segment_count, geo_file
 
 
 def write_label_files(airport: Airport, freetext_data: dict) -> int:
@@ -501,25 +504,36 @@ def write_label_files(airport: Airport, freetext_data: dict) -> int:
 
         label_count += 1
 
+    exported_files = []
+
     if taxiway_lines:
         airport.taxiways_file.write_text(
             "\n".join(taxiway_lines) + "\n",
             encoding="utf-8",
         )
+        exported_files.append(airport.taxiways_file)
+    elif airport.taxiways_file.exists():
+        airport.taxiways_file.unlink()
 
     if gate_lines:
         airport.gates_file.write_text(
             "\n".join(gate_lines) + "\n",
             encoding="utf-8",
         )
+        exported_files.append(airport.gates_file)
+    elif airport.gates_file.exists():
+        airport.gates_file.unlink()
 
     if other_lines:
         airport.others_file.write_text(
             "\n".join(other_lines) + "\n",
             encoding="utf-8",
         )
-    return label_count
+        exported_files.append(airport.others_file)
+    elif airport.others_file.exists():
+        airport.others_file.unlink()
 
+    return label_count, exported_files
 
 def remove_output_for_deleted_airport(airport: Airport) -> None:
     if airport.output_dir.exists():
@@ -558,15 +572,15 @@ def convert_airport(airport: Airport) -> None:
     freetext = load_feature_collection(source_files["FREETEXT"])
 
     airport.output_dir.mkdir(parents=True, exist_ok=True)
-    polygon_count, vertex_count = write_regions_file(
+    polygon_count, vertex_count, regions_file = write_regions_file(
         airport,
         regions,
     )
-    geo_segments = write_geo_file(
+    geo_segments, geo_file = write_geo_file(
         airport,
         geo,
     )
-    label_count = write_label_files(
+    label_count, label_files = write_label_files(
         airport,
         freetext,
     )
@@ -578,12 +592,14 @@ def convert_airport(airport: Airport) -> None:
         f"{polygon_count} region polygon(s), "
         f"{vertex_count} region vertex/vertices"
     )
-    print(f" -> {airport.aviso_regions_file}")
-    print(f" -> {airport.aviso_groundlayout_file}")
-    print(f" -> {airport.taxiways_file}")
-    print(f" -> {airport.gates_file}")
-    print(f" -> {airport.others_file}")
+    if regions_file:
+        print(f" -> {regions_file}")
 
+    if geo_file:
+        print(f" -> {geo_file}")
+
+    for path in label_files:
+        print(f" -> {path}")
 
 def main() -> int:
     args = parse_args()
