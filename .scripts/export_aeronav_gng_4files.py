@@ -490,10 +490,10 @@ def write_label_files(airport: Airport, freetext_data: dict) -> int:
 
         feature_type = str(props.get("type", "")).lower()
 
-        if feature_type == "taxiway":
+        if feature_type in ("taxiway", "ihp", "cati"):
             taxiway_lines.append(output_line)
 
-        elif feature_type == "gate":
+        elif feature_type in ("gate", "misc"):
             gate_lines.append(output_line)
 
         else:
@@ -501,20 +501,23 @@ def write_label_files(airport: Airport, freetext_data: dict) -> int:
 
         label_count += 1
 
-    airport.taxiways_file.write_text(
-        "\n".join(taxiway_lines) + ("\n" if taxiway_lines else ""),
-        encoding="utf-8",
-    )
+    if taxiway_lines:
+        airport.taxiways_file.write_text(
+            "\n".join(taxiway_lines) + "\n",
+            encoding="utf-8",
+        )
 
-    airport.gates_file.write_text(
-        "\n".join(gate_lines) + ("\n" if gate_lines else ""),
-        encoding="utf-8",
-    )
+    if gate_lines:
+        airport.gates_file.write_text(
+            "\n".join(gate_lines) + "\n",
+            encoding="utf-8",
+        )
 
-    airport.others_file.write_text(
-        "\n".join(other_lines) + ("\n" if other_lines else ""),
-        encoding="utf-8",
-    )
+    if other_lines:
+        airport.others_file.write_text(
+            "\n".join(other_lines) + "\n",
+            encoding="utf-8",
+        )
     return label_count
 
 
