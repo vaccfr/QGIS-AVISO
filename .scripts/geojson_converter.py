@@ -1,5 +1,4 @@
-"""France Ground Layouts -> vSMR shared-geometry AVISO. Standard library only."""
-from __future__ import annotations
+"""QGIS geojson -> vSMR shared-geometry AVISO. Standard library only."""
 
 import collections
 import argparse
@@ -70,6 +69,29 @@ class Airport:
             self.source_dir
             / f"{self.fir}_{self.icao}_{kind}.geojson"
         )
+
+def dms(match):
+    h, deg, minute, sec = match.groups()
+    h = h.upper()
+    fraction_digits = len(sec.partition('.')[2])
+    deg, minute, sec = int(deg), int(minute), Decimal(sec)
+    # The supplied sector data sometimes uses 60 seconds after rounding.
+    if minute > 59 or sec > 60 or deg > (90 if h in 'NS' else 180):
+        raise ValueError('Invalid coordinate: ' + match.group())
+    value = float((Decimal(deg) + Decimal(minute) / 60 + sec / 3600) * (-1 if h in 'SW' else 1))
+    return round(value, 9) if fraction_digits <= 3 else value
+
+
+def pairs(matches):
+    if len(matches) % 2:
+        raise ValueError('Unpaired latitude/longitude')
+    result = []
+    for lat, lon in zip(matches[::2], matches[1::2]):
+        if lat[1].upper() not in 'NS' or lon[1].upper() not in 'EW':
+            raise ValueError('Expected latitude followed by longitude')
+        result.append([dms(lon), dms(lat)])
+    return result
+
 
 def airport_from_path(path: Path):
 
@@ -507,23 +529,21 @@ def require_native_ids(source):
             raise ValueError(code + ': source feature identifiers are missing or duplicated')
 
 
-def run(source_path=None, output=None, source_mode='local'):
+def run(output=None):
     start = time.perf_counter()
     output = Path(output) if output is not None else ROOT / '.exports' / 'vSMR-geoJSON'
     source_roots = [ROOT]
-    if isinstance(source_path, (str, Path)) and Path(source_path).is_dir():
-        source_roots.append(Path(source_path))
     for source_root in source_roots:
-        for name in ('.exports/AeroNav-GNG-4files', '.exports/KMZ', '.exports/Settings', '.exports/Colours_AVISO.sct'):
+        for name in ('.exports/QGIS-geoJSON', '.scripts/Settings', '.exports/Colours_AVISO.sct'):
             protected = (source_root / name).resolve()
             destination = output.resolve()
             if destination == protected or protected in destination.parents or destination in protected.parents:
                 raise ValueError('Output overlaps protected source/settings: ' + str(output))
     say('\n  +----------------------------------------------------------+')
-    say('  |                  vSMR AVISO CONVERTER                     |')
-    say('  |      France Ground Layouts / GNG source              |')
+    say('  |                  vSMR AVISO CONVERTER                    |')
+    say('  |      QGIS GeoJSON -> vSMR GeoJSON                        |')
     say('  +----------------------------------------------------------+\n')
-    say('  [1/4] Reading official GitHub...' if source_mode == 'github' else '  [1/4] Reading local source...', '37')
+    say('  [1/4] QGIS GeoJSON...', '37')
     source = load_qgis_source()
     require_native_ids(source)
     say('  [2/4] Applying palettes, groups and runtime settings...', '37')
@@ -545,7 +565,7 @@ def run(source_path=None, output=None, source_mode='local'):
         records = with_gng_overlays(code, recipe, source['airports'][code])
         doc = convert_airport(code, recipe, records, source['colors'])
         update_counts(doc)
-        doc['metadata'].update(geometry_source='vaccfr/France-Ground-Layouts' if source_mode == 'github' else 'local AeroNav-GNG', geometry_source_url='https://github.com/vaccfr/France-Ground-Layouts' if source_mode == 'github' else '', geometry_license='GPL-3.0')
+        doc['metadata'].update(geometry_source='local AeroNav-GNG', geometry_source_url='', geometry_license='GPL-3.0')
         validate(code, doc)
         products[code + '.geojson'] = serialize_document(doc)
         if n % 50 == 0 or n == len(all_codes):
@@ -737,28 +757,11 @@ def load_qgis_source():
             airport.source_file("FREETEXT")
         )
 
-        records = []
-
-        records.extend(
-            build_region_records(
-                airport,
-                regions,
-            )
-        )
-
-        records.extend(
-            build_geo_records(
-                airport,
-                geo,
-            )
-        )
-
-        records.extend(
-            build_label_records(
-                airport,
-                freetext,
-            )
-        )
+        records = (
+            build_region_records(airport, regions)
+            + build_geo_records(airport, geo)
+            + build_label_records(airport, freetext)
+    )
 
         airports[airport.icao] = (
             assign_source_ids(
@@ -777,12 +780,9 @@ if __name__ == '__main__':
     COLOR = enable_color()
     try:
         parser = argparse.ArgumentParser(description=__doc__)
-        inputs = parser.add_mutually_exclusive_group()
-        inputs.add_argument('--local', action='store_true', help='Convert this checkout before committing local source edits')
-        inputs.add_argument('--source', type=Path, help='Convert an explicit repository folder or ZIP')
-        inputs.add_argument('--github', action='store_true', help='Download original data from vaccfr/France-Ground-Layouts')
+        parser.add_argument('--output', type=Path, help='Output folder')
         arguments = parser.parse_args()
-        run(ROOT if arguments.local else arguments.source, source_mode='github' if arguments.github else 'local')
+        run(output=arguments.output)
     except Exception as error:
         say('\n  CONVERSION FAILED: ' + str(error), '91')
         traceback.print_exc()
