@@ -15,6 +15,8 @@ import sys
 import time
 import traceback
 from dataclasses import dataclass
+from collections import defaultdict
+
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -478,6 +480,50 @@ def convert_airport(code, recipe, records, colors):
     return doc
 
 
+def merge_line_features(doc):
+    grouped = defaultdict(list)
+
+    others = []
+
+    for feature in doc["features"]:
+
+        geometry = feature["geometry"]
+
+        if geometry["type"] != "LineString":
+            others.append(feature)
+            continue
+
+        props_key = (
+            feature["properties"]["style_id"],
+            feature["properties"].get("source_group"),
+            feature["properties"]["name"],
+        )
+
+        grouped[props_key].append(feature)
+
+    merged = []
+    for lines in grouped.values():
+
+        if len(lines) == 1:
+            merged.append(lines[0])
+            continue
+
+        coordinates = [
+            line["geometry"]["coordinates"]
+            for line in lines
+        ]
+
+        first = copy.deepcopy(lines[0])
+
+        first["geometry"] = {
+            "type": "MultiLineString",
+            "coordinates": coordinates,
+        }
+
+        merged.append(first)
+        doc["features"] = others + merged
+
+
 def validate(code, doc):
     if doc.get('type') != 'FeatureCollection' or doc['metadata'].get('geometry_mode') not in ('shared', 'palette_specific'):
         raise ValueError(code + ': expected a supported FeatureCollection')
@@ -596,6 +642,7 @@ def run(output=None):
             recipe = dict(document=dict(type='FeatureCollection', name=code + ' AVISO', bbox=[], metadata=dict(schema='vSMR AVISO', schema_version=2, geometry_mode='shared', airport=code, coordinate_reference_system='WGS84', coordinate_order='longitude, latitude', default_color_palette='light', color_palettes=['dark','light'], background_colors={'dark':source['colors']['BACKGROUND_COLOR'],'light':source['colors']['BACKGROUND_COLOR']}), styles={}, vsmr_groups=[]), overrides={})
         records = with_gng_overlays(code, recipe, source['airports'][code])
         doc = convert_airport(code, recipe, records, source['colors'])
+        merge_line_features(doc)
         round_document(doc)
         update_counts(doc)
         doc['metadata'].update(geometry_source='local AeroNav-GNG', geometry_source_url='', geometry_license='GPL-3.0')
