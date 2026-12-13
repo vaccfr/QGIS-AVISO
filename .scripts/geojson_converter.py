@@ -624,9 +624,13 @@ def build_region_records(
 
         props = feature["properties"]
 
-        color = REGION_COLORS[
-            props["type"]
-        ]
+        try:
+            color = REGION_COLORS[props["type"]]
+        except KeyError:
+            raise ValueError(
+                f"{airport.icao}: unsupported region type "
+                f"{props['type']!r}"
+            )
 
         geometry = feature["geometry"]
 
@@ -673,9 +677,13 @@ def build_geo_records(
 
         props = feature["properties"]
 
-        color = GEO_COLORS[
-            props["type"]
-        ]
+        try:
+            color = GEO_COLORS[props["type"]]
+        except KeyError:
+            raise ValueError(
+                f"{airport.icao}: unsupported geo type "
+                f"{props['type']!r}"
+            )
 
         records.append(
             record(
