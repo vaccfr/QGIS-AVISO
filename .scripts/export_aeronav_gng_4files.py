@@ -32,7 +32,7 @@ from typing import Iterable, Iterator, Sequence
 
 
 SOURCE_ROOT = Path(".exports/QGIS-geoJSON")
-OUTPUT_ROOT = Path(".exports/AeroNav-GNG")
+OUTPUT_ROOT = Path(".exports/AeroNav-GNG-4files")
 REGION_CATEGORY = "AVISO"
 
 SOURCE_RE = re.compile(
@@ -99,13 +99,24 @@ class Airport:
         return self.source_dir / f"{self.fir}_{self.icao}_{kind}.geojson"
 
     @property
-    def sct_file(self) -> Path:
-        return self.output_dir / f"{self.fir}_{self.icao}.sct"
+    def aviso_regions_file(self) -> Path:
+        return self.output_dir / f"{self.icao} AVISO.txt"
 
     @property
-    def ese_file(self) -> Path:
-        return self.output_dir / f"{self.fir}_{self.icao}.ese"
+    def aviso_groundlayout_file(self) -> Path:
+        return self.output_dir / f"{self.icao} Groundlayout AVISO.txt"
 
+    @property
+    def taxiways_file(self) -> Path:
+        return self.output_dir / f"{self.icao} Taxiways.txt"
+
+    @property
+    def gates_file(self) -> Path:
+        return self.output_dir / f"{self.icao} Gates.txt"
+
+    @property
+    def others_file(self) -> Path:
+        return self.output_dir / f"{self.icao} Others.txt"
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -240,17 +251,16 @@ def decimal_to_dms(value: float, axis: str) -> str:
     """
     Convert decimal degrees to EuroScope-style DMS.
 
-    Latitude:  N45.43.41.717
+    Latitude:  N045.43.41.717
     Longitude: E000.13.00.831
     """
     if axis == "lat":
         hemisphere = "N" if value >= 0 else "S"
-        degree_width = 2
     elif axis == "lon":
         hemisphere = "E" if value >= 0 else "W"
-        degree_width = 3
     else:
         raise ValueError(f"Unknown coordinate axis: {axis}")
+    degree_width = 3
 
     absolute = abs(float(value))
     degrees = int(absolute)
@@ -323,24 +333,17 @@ def region_name(airport: Airport, feature: dict, polygon_index: int) -> str:
     return f"{airport.icao}_{type_name}_{fid}"
 
 
-def write_sct(
+def write_regions_file(
     airport: Airport,
     regions_data: dict,
-    geo_data: dict,
-) -> tuple[int, int, int]:
-    """Write REGIONS and GEO into the airport SCT file."""
+) -> tuple[int, int]:
+    """Write REGIONS into the airport AVISO regions file."""
     polygon_count = 0
     vertex_count = 0
-    geo_segment_count = 0
 
-    lines: list[str] = [
-        f"; Auto-generated AVISO ground layout for {airport.icao} ({airport.fir})",
-        "; Do not edit manually.",
-        "",
-        "[REGIONS]",
-    ]
+    lines: list[str] = []
 
-    # REGIONS are written first.
+    # write REGIONS.
     for feature_index, feature in enumerate(regions_data["features"], start=1):
         props = validate_airport_identity(
             airport, "REGIONS", feature, feature_index
@@ -391,7 +394,19 @@ def write_sct(
             lines.append("")
             polygon_count += 1
 
-    lines.append("[GEO]")
+    airport.aviso_regions_file.write_text(
+        "\n".join(lines) + "\n",
+        encoding="utf-8",
+    )
+    return polygon_count, vertex_count
+
+
+def write_geo_file(
+    airport: Airport,
+    geo_data: dict,
+) -> int:
+    geo_segment_count = 0
+    lines: list[str] = []
 
     for feature_index, feature in enumerate(geo_data["features"], start=1):
         props = validate_airport_identity(
@@ -424,12 +439,14 @@ def write_sct(
                 )
                 geo_segment_count += 1
 
-    airport.sct_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    airport.aviso_groundlayout_file.write_text(
+        "\n".join(lines) + "\n",
+        encoding="utf-8",
+    )
+    return geo_segment_count
 
-    return polygon_count, vertex_count, geo_segment_count
 
-
-def write_ese(airport: Airport, freetext_data: dict) -> int:
+def write_label_files(airport: Airport, freetext_data: dict) -> int:
     """
     Write labels/freetext into the airport ESE file.
 
@@ -439,12 +456,9 @@ def write_ese(airport: Airport, freetext_data: dict) -> int:
     """
     label_count = 0
 
-    lines: list[str] = [
-        f"; Auto-generated AVISO ground-layout freetext for {airport.icao} ({airport.fir})",
-        "; Do not edit manually.",
-        "",
-        "[FREETEXT]",
-    ]
+    taxiway_lines: list[str] = []
+    gate_lines: list[str] = []
+    other_lines: list[str] = []
 
     for feature_index, feature in enumerate(
         freetext_data["features"], start=1
@@ -472,10 +486,35 @@ def write_ese(airport: Airport, freetext_data: dict) -> int:
         safe_text = str(text_value).replace(":", " ")
 
         # AeroNav GNG handles grouping during package export.
-        lines.append(f"{lat}:{lon}:{safe_text}")
+        output_line = f"{lat} {lon} {safe_text}"
+
+        feature_type = str(props.get("type", "")).lower()
+
+        if feature_type == "taxiway":
+            taxiway_lines.append(output_line)
+
+        elif feature_type == "gate":
+            gate_lines.append(output_line)
+
+        else:
+            other_lines.append(output_line)
+
         label_count += 1
 
-    airport.ese_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    airport.taxiways_file.write_text(
+        "\n".join(taxiway_lines) + ("\n" if taxiway_lines else ""),
+        encoding="utf-8",
+    )
+
+    airport.gates_file.write_text(
+        "\n".join(gate_lines) + ("\n" if gate_lines else ""),
+        encoding="utf-8",
+    )
+
+    airport.others_file.write_text(
+        "\n".join(other_lines) + ("\n" if other_lines else ""),
+        encoding="utf-8",
+    )
     return label_count
 
 
@@ -516,10 +555,18 @@ def convert_airport(airport: Airport) -> None:
     freetext = load_feature_collection(source_files["FREETEXT"])
 
     airport.output_dir.mkdir(parents=True, exist_ok=True)
-    polygon_count, vertex_count, geo_segments = write_sct(
-        airport, regions, geo
+    polygon_count, vertex_count = write_regions_file(
+        airport,
+        regions,
     )
-    label_count = write_ese(airport, freetext)
+    geo_segments = write_geo_file(
+        airport,
+        geo,
+    )
+    label_count = write_label_files(
+        airport,
+        freetext,
+    )
 
     print(
         f"{airport.fir}/{airport.icao}: "
@@ -528,8 +575,11 @@ def convert_airport(airport: Airport) -> None:
         f"{polygon_count} region polygon(s), "
         f"{vertex_count} region vertex/vertices"
     )
-    print(f"  -> {airport.sct_file}")
-    print(f"  -> {airport.ese_file}")
+    print(f" -> {airport.aviso_regions_file}")
+    print(f" -> {airport.aviso_groundlayout_file}")
+    print(f" -> {airport.taxiways_file}")
+    print(f" -> {airport.gates_file}")
+    print(f" -> {airport.others_file}")
 
 
 def main() -> int:
