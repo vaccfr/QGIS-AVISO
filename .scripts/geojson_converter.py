@@ -1,5 +1,6 @@
 """QGIS geojson -> vSMR shared-geometry AVISO. Standard library only."""
 
+from decimal import Decimal
 import collections
 import argparse
 import copy
@@ -532,13 +533,25 @@ def require_native_ids(source):
 def run(output=None):
     start = time.perf_counter()
     output = Path(output) if output is not None else ROOT / '.exports' / 'vSMR-geoJSON'
-    source_roots = [ROOT]
-    for source_root in source_roots:
-        for name in ('.exports/QGIS-geoJSON', '.scripts/Settings', '.exports/Colours_AVISO.sct'):
-            protected = (source_root / name).resolve()
-            destination = output.resolve()
-            if destination == protected or protected in destination.parents or destination in protected.parents:
-                raise ValueError('Output overlaps protected source/settings: ' + str(output))
+    destination = output.resolve()
+
+    protected_paths = (
+        ROOT / '.exports' / 'QGIS-geoJSON',
+        ROOT / '.scripts' / 'Settings',
+        ROOT / '.exports' / 'Colours_AVISO.sct',
+    )
+
+    for protected in protected_paths:
+        protected = protected.resolve()
+
+        if (
+            destination == protected
+            or protected in destination.parents
+            or destination in protected.parents
+        ):
+            raise ValueError(
+                f'Output overlaps protected source/settings: {output}'
+            )
     say('\n  +----------------------------------------------------------+')
     say('  |                  vSMR AVISO CONVERTER                    |')
     say('  |      QGIS GeoJSON -> vSMR GeoJSON                        |')
@@ -664,6 +677,12 @@ def build_region_records(
                         },
                     )
                 )
+                
+        else:
+            raise ValueError(
+                f"{airport.icao}: unsupported geometry type "
+                f"{geometry['type']!r}"
+            )
 
     return records
 
