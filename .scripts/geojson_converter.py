@@ -27,6 +27,7 @@ SOURCE_RE = re.compile(
 COORD = re.compile(r'([NSEW])(\d{2,3})[. :](\d{2})[. :](\d{2}(?:\.\d+)?)', re.IGNORECASE)
 DEFAULT_STYLES = {}
 COLOR_TOKEN = r'(?:(?:COLOR_|DARK_|LIGHT_|REAL_)[A-Za-z0-9_-]+|BACKGROUND_COLOR|TEXT_COLOR|TEXT_HALO_COLOR)'
+COORD_PRECISION = 9  # Current vSMR AVISO coordinate precision is 9 decimal places, which is ~1.1 mm at the equator. We might want to go less precise in the future: 6 i.e. ~11 cm at the equator, 5 i.e. ~1.1 m at the equator, or 4 i.e. ~11 m at the equator. The current precision is probably overkill for most use cases, but it is what we have now.
 
 REGION_COLORS = {
     "background": "COLOR_AoRground1",
@@ -70,6 +71,24 @@ class Airport:
             self.source_dir
             / f"{self.fir}_{self.icao}_{kind}.geojson"
         )
+
+
+def round_coordinates(value, digits=COORD_PRECISION):
+    if isinstance(value, list):
+        if value and isinstance(value[0], (float, int)):
+            value[0] = round(value[0], digits)
+            value[1] = round(value[1], digits)
+        else:
+            for child in value:
+                round_coordinates(child, digits)
+
+
+def round_document(doc):
+    for feature in doc["features"]:
+        round_coordinates(
+            feature["geometry"]["coordinates"]
+        )
+
 
 def dms(match):
     h, deg, minute, sec = match.groups()
@@ -577,6 +596,7 @@ def run(output=None):
             recipe = dict(document=dict(type='FeatureCollection', name=code + ' AVISO', bbox=[], metadata=dict(schema='vSMR AVISO', schema_version=2, geometry_mode='shared', airport=code, coordinate_reference_system='WGS84', coordinate_order='longitude, latitude', default_color_palette='light', color_palettes=['dark','light'], background_colors={'dark':source['colors']['BACKGROUND_COLOR'],'light':source['colors']['BACKGROUND_COLOR']}), styles={}, vsmr_groups=[]), overrides={})
         records = with_gng_overlays(code, recipe, source['airports'][code])
         doc = convert_airport(code, recipe, records, source['colors'])
+        round_document(doc)
         update_counts(doc)
         doc['metadata'].update(geometry_source='local AeroNav-GNG', geometry_source_url='', geometry_license='GPL-3.0')
         validate(code, doc)
