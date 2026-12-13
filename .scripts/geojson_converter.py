@@ -645,7 +645,7 @@ def run(output=None):
         merge_line_features(doc)
         round_document(doc)
         update_counts(doc)
-        doc['metadata'].update(geometry_source='local AeroNav-GNG', geometry_source_url='', geometry_license='GPL-3.0')
+        doc['metadata'].update(geometry_source='local QGIS-geojson', geometry_source_url='', geometry_license='GPL-3.0')
         validate(code, doc)
         products[code + '.geojson'] = serialize_document(doc)
         if n % 50 == 0 or n == len(all_codes):
