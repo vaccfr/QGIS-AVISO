@@ -1,0 +1,20 @@
+{
+"type": "FeatureCollection",
+"name": "LFFF_LFAT_FREETEXT",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{"type":"Feature","properties":{"fid":1,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"13","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.6130425,50.52357388888889]}},
+{"type":"Feature","properties":{"fid":2,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"31","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.629386388888889,50.513734166666666]}},
+{"type":"Feature","properties":{"fid":3,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"T1","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.616898055555556,50.520027777777777]}},
+{"type":"Feature","properties":{"fid":4,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"T2","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.622932777777778,50.516416944444444]}},
+{"type":"Feature","properties":{"fid":5,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"T3","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.628196111111111,50.51309777777778]}},
+{"type":"Feature","properties":{"fid":6,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"T3","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.625044722222222,50.513075555555552]}},
+{"type":"Feature","properties":{"fid":7,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"P1","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.614484166666667,50.521261111111109]}},
+{"type":"Feature","properties":{"fid":8,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"P2","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.6194125,50.517874722222224]}},
+{"type":"Feature","properties":{"fid":9,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"X","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.625413611111111,50.514084722222222]}},
+{"type":"Feature","properties":{"fid":10,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"X","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.626586944444445,50.514488333333333]}},
+{"type":"Feature","properties":{"fid":11,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"X","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.630475833333333,50.511483055555559]}},
+{"type":"Feature","properties":{"fid":12,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"X","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.609354722222222,50.526013055555552]}},
+{"type":"Feature","properties":{"fid":13,"fir":"LFFF","icao":"LFAT","type":"taxiway","freetext":"X","author":"GNGImporter"},"geometry":{"type":"Point","coordinates":[1.611869166666667,50.524443055555558]}}
+]
+}
