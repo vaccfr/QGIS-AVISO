@@ -79,6 +79,7 @@ GEO_COLORS = {
     "direction_yellow": "COLOR_Taxiway",
     "gate_centerline": "COLOR_Taxiway",
     "gate_unused": "COLOR_ParkPosUnused",
+    "runway_border": "COLOR_RunwayBorder",
 }
 
 
